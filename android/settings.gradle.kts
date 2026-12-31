@@ -7,4 +7,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "KilimAndroid"
-include(":host", ":demo")
+include(":host", ":demo", ":media")

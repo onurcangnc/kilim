@@ -1,0 +1,130 @@
+# Meter: bars that move while something plays and rest when nothing does.
+#
+# They follow the clock, not the sound: the sample asks nothing about what it plays. The
+# next frame is asked for where the bars are drawn, as the spinner does, so a meter out of
+# sight keeps no timer and a resting one wakes nobody.
+
+module level_meter
+
+import std/float
+import std/math::{Math}
+import kilim/geom::{Rect, Size}
+import kilim/canvas::{Canvas, Color}
+import kilim/widget::*
+import kilim/ui::{Ui}
+import kilim/open_windows::{WINDOWS}
+
+pub BARS    = 5
+# One step of the bars. A frame on Android repaints the whole view, so they move 25 times a second.
+pub STEP_MS = 40
+# How wide and high the bars are where the stylesheet does not say.
+WIDTH  = 116_f32
+HEIGHT = 36_f32
+# A bar and the gap after it, each against the height. The row sits in the middle of its width.
+BAR = 0.42_f32
+GAP = 0.26_f32
+# What is left of the colour in a resting bar.
+FAINT = 0.3_f32
+# Each bar swings at its own pace and from its own place, the way a meter does.
+SPEEDS = [5.1_f32, 7.3_f32, 4.3_f32, 6.7_f32, 5.9_f32] of Float32
+SHIFTS = [0.0_f32, 1.3_f32, 2.9_f32, 0.7_f32, 4.1_f32] of Float32
+# Where they stand when they play without moving (the system asks for less motion).
+STANDING = [0.22_f32, 0.38_f32, 0.55_f32, 0.38_f32, 0.22_f32] of Float32
+# Where they rest: low, all alike.
+RESTING = 0.16_f32
+
+pub class Meter < Widget
+  getter playing : Bool
+  @ui : Ui?
+  # The one with a timer of this meter's.
+  @waits : Ui?
+
+  def initialize(playing : Bool = false)
+    @playing = playing
+  end
+
+  # true: the bars move. false: they stand low and faint in their places.
+  pub def playing=(on : Bool) : Nil
+    return if on == @playing
+    @playing = on
+    root.needs_frame = true
+  end
+
+  pub def ui=(ui : Ui) : Nil
+    @ui = ui
+  end
+
+  pub def style_type : String
+    "meter"
+  end
+
+  pub def preferred(c : Canvas) : Size
+    Size.new(part_size(style.width, WIDTH), part_size(style.height, HEIGHT))
+  end
+
+  # A timer is asked for here, where it is drawn: hidden or out of view it is not drawn,
+  # and the timer set last is the end of it.
+  pub def draw(c : Canvas) : Nil
+    return unless c.visible?(bounds)
+    ui = find_ui
+    moving = false
+    now = 0_i64
+    if ui && @playing && ui.animations
+      moving = true
+      now = ui.now_ms
+      wait(ui, STEP_MS - (now % STEP_MS).to_i)
+    end
+    bars(c, now, moving)
+  end
+
+  def bars(c : Canvas, now : Int64, moving : Bool) : Nil
+    col = style.accent
+    alpha = col.a * (@playing ? 1_f32 : FAINT)
+    h = Math.min(part_size(style.height, HEIGHT), bounds.h)
+    wide = h * BAR
+    step = wide + h * GAP
+    start = bounds.x + (bounds.w - (step * (BARS - 1) + wide)) / 2
+    low = h * RESTING
+    BARS.times do |i|
+      k = if moving
+           swing(now, i)
+         else
+           @playing ? STANDING[i] : RESTING
+         end
+      tall = low + (h - low) * k
+      x = start + step * i.to_f32
+      y = bounds.y + (h - tall) / 2
+      c.fill_round_rect(Rect.new(x, y, wide, tall), wide / 2, Color.new(col.r, col.g, col.b, alpha.round.to_u8))
+    end
+  end
+
+  # 0 to 1: how far the bar is up at this moment.
+  def swing(now : Int64, i : Int32) : Float32
+    t = now.to_f64 / 1000.0
+    (0.5 + 0.5 * Math.sin(t * SPEEDS[i].to_f64 + SHIFTS[i].to_f64)).to_f32
+  end
+
+  def wait(ui : Ui, ms : Int32) : Nil
+    return if @waits == ui
+    @waits = ui
+    ui.after(ms) do
+      if @waits == ui
+        @waits = nil
+        root.needs_frame = true if @playing && ui.attached?(self) && attached_to?(root)
+      end
+      nil
+    end
+  end
+
+  # It finds the window it is in itself; a Ui without one, as in a test, has to be set.
+  def find_ui : Ui?
+    if ui = @ui
+      return ui
+    end
+    WINDOWS.each do |w|
+      next unless w.visible? && (ui = w.ui)
+      return ui if ui.attached?(self)
+    end
+    nil
+  end
+end
